@@ -694,7 +694,7 @@ async function ecranDemandes(){
     return {demandes:demandes,nb:nb};
   },d=>{
     S.demandes=d.demandes;S.nbDem=d.nb;
-    ecran(`<h1>Demandes</h1>${d.demandes.length?'':'<div class="mu">Aucune demande.</div>'}${d.demandes.map(itemDemande).join('')}`,'dem');
+    ecran(`<h1>Demandes</h1>${d.demandes.some(x=>x.peutDecider)?'<div class="grid2" style="margin-bottom:10px"><button class="btn ok" onclick="decideToutes(true)">Tout valider</button><button class="btn ko" onclick="decideToutes(false)">Tout refuser</button></div>':''}${d.demandes.length?'':'<div class="mu">Aucune demande.</div>'}${d.demandes.map(itemDemande).join('')}`,'dem');
   });
 }
 function itemDemande(d){
@@ -706,6 +706,17 @@ function itemDemande(d){
   return `<div class="card"><span class="pill ${t[1]}">${t[0]}</span><b style="font-weight:500">${h(d.nom||d.id)}</b>
     <div class="mu">Demandé par ${h(d.demandeur)} (${h(d.role)}) le ${h(d.date)} · réf. ${h(d.id)}</div>${fiche}${lignes}
     <div class="mu">Statut : ${h(d.statut)}${d.valideur?' · par '+h(d.valideur):''}</div>${boutons}</div>`;
+}
+async function decideToutes(ok){
+  const n=(S.demandes||[]).filter(x=>x.peutDecider).length;
+  if(!n){alerte('Aucune demande à traiter.','warn');return}
+  if(!confirm((ok?'Valider':'Refuser')+' les '+n+' demande(s) en attente ?'))return;
+  try{
+    const r=await rpc('deciderToutes',S.sess,ok);
+    delete DERNIER.dem;
+    await chargerTout();await ecranDemandes();
+    alerte((ok?'Demandes validées : ':'Demandes refusées : ')+r.traitees+(r.erreurs.length?'. Erreurs : '+r.erreurs.join(' ; '):''),'ok');
+  }catch(e){alerte(e.message)}
 }
 async function decider(id,ok){
   try{
