@@ -89,6 +89,10 @@ th:first-child,td:first-child{text-align:left}
 .ln{display:flex;justify-content:space-between;gap:8px;font-size:14px;padding:5px 0;border-bottom:.5px solid var(--bd)}
 .ln span{color:var(--tx2)}
 svg text{fill:var(--tx2)}
+#busy{position:fixed;top:0;left:0;right:0;z-index:50;display:none;background:#1a73e8;color:#fff;font-size:14px;padding:8px 14px;text-align:center;box-shadow:0 2px 6px rgba(0,0,0,.2)}
+#busy:before{content:'';display:inline-block;width:12px;height:12px;margin-right:8px;border:2px solid #fff;border-top-color:transparent;border-radius:50%;vertical-align:-2px;animation:tourne .8s linear infinite}
+@keyframes tourne{to{transform:rotate(360deg)}}
+button:disabled{opacity:.55;cursor:wait}
 </style>
 </head>
 <body>
@@ -163,8 +167,25 @@ let DIAG='';
 function stockageOk(){try{localStorage.setItem('fiza:test','1');localStorage.removeItem('fiza:test');return true}catch(e){return false}}
 
 /* ============ Communication avec le serveur ============ */
+/* Indicateur d'activité : affiché pendant une action, pour savoir que la demande est bien partie */
+let EN_COURS=0;
+function occupe(t){
+  EN_COURS++;
+  let b=document.getElementById('busy');
+  if(!b){b=document.createElement('div');b.id='busy';document.body.appendChild(b)}
+  b.textContent=t||'Traitement en cours…';b.style.display='block';
+}
+function libere(){
+  EN_COURS=Math.max(0,EN_COURS-1);
+  const b=document.getElementById('busy');
+  if(b&&EN_COURS===0)b.style.display='none';
+}
 function rpc(fn,...a){
-  return fetch(URL_API,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({fn:fn,args:a})})
+  const ctrl=new AbortController();
+  const delai=setTimeout(()=>ctrl.abort(),30000);
+  return fetch(URL_API,{method:'POST',signal:ctrl.signal,headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({fn:fn,args:a})})
+    .catch(e=>{throw new Error(e&&e.name==='AbortError'?'Le serveur met trop de temps à répondre. Vérifiez votre connexion et réessayez.':'Connexion impossible. Vérifiez votre connexion et réessayez.')})
+    .finally(()=>clearTimeout(delai))
     .then(r=>r.json())
     .then(r=>{
       if(r.ok)return r.value;
@@ -174,8 +195,12 @@ function rpc(fn,...a){
     });
 }
 async function chargerTout(){
-  const [pres,st,nb]=await Promise.all([rpc('getPrescripteurs',S.sess,S.annee,''),rpc('getStatutSaisie',S.sess),rpc('compterDemandesEnAttente',S.sess)]);
-  S.pres=pres;S.saisie=st.saisieOuverte;S.saisieGlobale=st.saisieGlobale;S.msgSaisie=st.message;S.nbDem=nb;
+  const a=await rpc('getAccueil',S.sess,S.annee);
+  const c=a.ctx;
+  S.role=c.role;S.nom=c.nom;S.cle=c.cle;S.proprio=!!c.proprio;
+  S.annees=c.annees;S.version=c.version;S.annee=a.annee;
+  S.saisie=c.saisieOuverte;S.saisieGlobale=c.saisieGlobale;S.msgSaisie=c.messageSaisie;
+  S.pres=a.pres;S.nbDem=a.nb;
   S.sups=[...new Set(S.pres.map(p=>p.sup).filter(Boolean))].sort();
 }
 async function rafraichir(f){try{await chargerTout();f()}catch(e){alerte(e.message)}}
@@ -351,10 +376,6 @@ async function validerCodeUi(bouton){
 }
 async function ouvrirAccueil(){
   alerte('Chargement de vos données…','warn');
-  const c=await rpc('getContexte',S.sess);
-  S.role=c.role;S.nom=c.nom;S.cle=c.cle;S.proprio=!!c.proprio;
-  S.annees=c.annees;S.version=c.version;S.saisie=c.saisieOuverte;S.saisieGlobale=c.saisieGlobale;S.msgSaisie=c.messageSaisie;
-  if(c.annees.length)S.annee=c.annees[c.annees.length-1];
   await chargerTout();ecranAccueil();
   S.forCible='';
   setTimeout(prechargerVues,2000);
@@ -366,7 +387,7 @@ function prechargerVues(){
   const taches=[
     ['com',()=>rpc('getCommunications',S.sess)],
     ['for',async()=>{const [f,tab]=await Promise.all([rpc('getForfaitForm',S.sess),rpc('getForfaits',S.sess).catch(()=>null)]);return {f:f,tab:tab}}],
-    ['dem',async()=>{const [demandes,nb]=await Promise.all([rpc('getDemandes',S.sess),rpc('compterDemandesEnAttente',S.sess)]);return {demandes:demandes,nb:nb}}]
+    ['dem',()=>rpc('getDemandesAvecNb',S.sess)]
   ];
   taches.forEach(([vue,fn])=>{
     if(DERNIER[vue]!==undefined)return;
@@ -581,11 +602,12 @@ async function enregistrerCal(){
   const id=S.calCtx.id,m=S.calCtx.m;
   const p=S.pres.find(x=>x.id===id);
   try{
+    occupe('Enregistrement des visites…');
     const valeur=await rpc('enregistrerDatesApp',S.sess,S.annee,p.ligne,m,S.cal.slice().sort());
     p.mois[m]=valeur||'';
     p.total=p.mois.reduce((t,v)=>t+nbDates(v).length,0);
     ecranFiche(id);alerte('Visites enregistrées pour '+MOIS_LONG[m]+'.','ok');
-  }catch(e){alerte(e.message)}
+  }catch(e){alerte(e.message)}finally{libere()}
 }
 
 /* ============ Gestion : ajout, modification, suppression (demandes) ============ */
@@ -689,20 +711,18 @@ async function envoyerSupp(){
 
 /* ============ Demandes ============ */
 async function ecranDemandes(){
-  await afficherVue('dem',async()=>{
-    const [demandes,nb]=await Promise.all([rpc('getDemandes',S.sess),rpc('compterDemandesEnAttente',S.sess)]);
-    return {demandes:demandes,nb:nb};
-  },d=>{
-    S.demandes=d.demandes;S.nbDem=d.nb;
-    ecran(`<h1>Demandes</h1>${d.demandes.some(x=>x.peutDecider)?'<div class="grid2" style="margin-bottom:10px"><button class="btn ok" onclick="decideToutes(true)">Tout valider</button><button class="btn ko" onclick="decideToutes(false)">Tout refuser</button></div>':''}${d.demandes.length?'':'<div class="mu">Aucune demande.</div>'}${d.demandes.map(itemDemande).join('')}`,'dem');
-  });
+  await afficherVue('dem',()=>rpc('getDemandesAvecNb',S.sess),rendreDemandes);
+}
+function rendreDemandes(d){
+  S.demandes=d.demandes;S.nbDem=d.nb;
+  ecran(`<h1>Demandes</h1>${d.demandes.some(x=>x.peutDecider)?'<div class="grid2" style="margin-bottom:10px"><button class="btn ok btn-dem" onclick="decideToutes(true)">Tout valider</button><button class="btn ko btn-dem" onclick="decideToutes(false)">Tout refuser</button></div>':''}${d.demandes.length?'':'<div class="mu">Aucune demande.</div>'}${d.demandes.map(itemDemande).join('')}`,'dem');
 }
 function itemDemande(d){
   const t={AJOUT:['Ajout','pa'],SUPPRESSION:['Suppression','ps'],MODIFICATION:['Modification','pm']}[d.action]||['Demande',''];
   const lignes=d.changements.map(c=>`<div class="ln"><span>${h(LIB[c.champ]||c.champ)}</span>
     <b style="font-weight:500"><s class="mu">${h(c.avant||'-')}</s> → ${h(c.apres||'-')}</b></div>`).join('');
   const fiche=d.action==='AJOUT'?`<div class="mu">Zone ${h(d.zone)} · ${h(d.spec)} · classe ${h(d.classe)} · ${h(d.tel)} · ${h(d.hop)}</div>`:'';
-  const boutons=d.peutDecider?`<button class="btn ok inl" onclick="decider('${h(d.id)}',true)">Valider</button><button class="btn ko inl" onclick="decider('${h(d.id)}',false)">Refuser</button>`:'';
+  const boutons=d.peutDecider?`<button class="btn ok inl btn-dem" onclick="decider('${h(d.id)}',true)">Valider</button><button class="btn ko inl btn-dem" onclick="decider('${h(d.id)}',false)">Refuser</button>`:'';
   return `<div class="card"><span class="pill ${t[1]}">${t[0]}</span><b style="font-weight:500">${h(d.nom||d.id)}</b>
     <div class="mu">Demandé par ${h(d.demandeur)} (${h(d.role)}) le ${h(d.date)} · réf. ${h(d.id)}</div>${fiche}${lignes}
     <div class="mu">Statut : ${h(d.statut)}${d.valideur?' · par '+h(d.valideur):''}</div>${boutons}</div>`;
@@ -711,19 +731,29 @@ async function decideToutes(ok){
   const n=(S.demandes||[]).filter(x=>x.peutDecider).length;
   if(!n){alerte('Aucune demande à traiter.','warn');return}
   if(!confirm((ok?'Valider':'Refuser')+' les '+n+' demande(s) en attente ?'))return;
-  try{
-    const r=await rpc('deciderToutes',S.sess,ok);
-    delete DERNIER.dem;
-    await chargerTout();await ecranDemandes();
-    alerte((ok?'Demandes validées : ':'Demandes refusées : ')+r.traitees+(r.erreurs.length?'. Erreurs : '+r.erreurs.join(' ; '):''),'ok');
-  }catch(e){alerte(e.message)}
+  await traiterDemandes(()=>rpc('deciderToutes',S.sess,ok),
+    (ok?'Validation':'Refus')+' de '+n+' demande(s) en cours…',
+    r=>(ok?'Demandes validées : ':'Demandes refusées : ')+r.traitees+(r.erreurs.length?'. Erreurs : '+r.erreurs.join(' ; '):''));
 }
 async function decider(id,ok){
+  await traiterDemandes(()=>rpc('decider',S.sess,id,ok),
+    ok?'Validation en cours…':'Refus en cours…',
+    ()=>ok?'Demande validée.':'Demande refusée.');
+}
+/* Affiche tout de suite l'état « en cours » (bandeau + boutons bloqués), applique l'action,
+   puis met la liste à jour avec la réponse du serveur : aucun appel supplémentaire. */
+async function traiterDemandes(appel,texte,message){
+  occupe(texte);
+  document.querySelectorAll('.btn-dem').forEach(b=>{b.disabled=true});
   try{
-    await rpc('decider',S.sess,id,ok);
-    delete DERNIER.dem;
-    await chargerTout();await ecranDemandes();alerte(ok?'Demande validée.':'Demande refusée.','ok');
-  }catch(e){alerte(e.message)}
+    const r=await appel();
+    DERNIER.dem={demandes:r.demandes,nb:r.nb};
+    rendreDemandes(DERNIER.dem);
+    alerte(message(r),'ok');
+  }catch(e){
+    document.querySelectorAll('.btn-dem').forEach(b=>{b.disabled=false});
+    alerte(e.message);
+  }finally{libere()}
 }
 
 /* ============ Équipe (superviseur et administrateur) ============ */
