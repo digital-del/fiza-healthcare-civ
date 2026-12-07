@@ -952,10 +952,16 @@ function rendreForfaits(f,tab){
 function matriceForfaits(m){
   const etiq=x=>x.slice(5)+'/'+x.slice(2,4);
   const cell=c=>c.etat==='ok'?`<td style="background:var(--okbg);color:var(--ok)">${h(c.statut)}</td>`:c.etat==='non'?'<td style="background:#fce8e6;color:#b00020">Non</td>':'<td class="mu">·</td>';
-  return `<div class="card" style="overflow-x:auto"><b style="font-weight:500">Suivi des forfaits ${h(m.mois[0].slice(0,4))}</b>
+  return `<div class="card"><div onclick="basculerMatrice()" style="cursor:pointer;display:flex;justify-content:space-between;align-items:center"><b style="font-weight:500">Suivi des forfaits ${h(m.mois[0].slice(0,4))}</b><span id="fleche-matrice" class="mu">▾</span></div>
+    <div id="matrice-corps" style="display:none;overflow-x:auto">
     <table style="margin-top:8px;font-size:12px"><tr><th>Personne</th>${m.mois.map(x=>`<th>${etiq(x)}</th>`).join('')}</tr>
     ${m.lignes.map(l=>`<tr><td>${h(l.nom)}</td>${l.cases.map(cell).join('')}</tr>`).join('')}</table>
-    <div class="mu" style="margin-top:6px">Vert : confirmé · Rouge : non renseigné · · : mois à venir</div></div>`;
+    <div class="mu" style="margin-top:6px">Vert : confirmé · Rouge : non renseigné · · : mois à venir</div></div></div>`;
+}
+function basculerMatrice(){
+  const c=document.getElementById('matrice-corps'),f=document.getElementById('fleche-matrice');
+  if(!c)return;const ouvert=c.style.display!=='none';
+  c.style.display=ouvert?'none':'block';if(f)f.textContent=ouvert?'▾':'▴';
 }
 function changerCibleForfait(v){S.forCible=v;delete DERNIER.for;ecranForfaits()}
 function formForfait(f){
