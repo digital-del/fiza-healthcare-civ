@@ -338,22 +338,29 @@ function ecranConnexion(msg){
   if(msg)alerte(msg);
 }
 let MINUTERIE_CODE=null;
-function lancerMinuterieCode(){
+/* Le délai affiché suit la durée réelle restante du code (fixée par le serveur au premier envoi).
+   À expiration, on indique seulement que le code n'est plus valable : aucun nouveau code n'est demandé tout seul. */
+function lancerMinuterieCode(secondes){
   clearTimeout(MINUTERIE_CODE);
-  MINUTERIE_CODE=setTimeout(()=>renouvelerCodeAuto(),600000);
+  MINUTERIE_CODE=setTimeout(()=>expirerCode(),Math.max(1,secondes||600)*1000);
 }
-async function renouvelerCodeAuto(){
+function expirerCode(){
   if(!document.getElementById('zoneCode'))return;
-  try{
-    const r=await rpc('demanderCode',JETON);
-    alerte('Votre code a expiré. Un nouveau code vient d\'être envoyé à '+r.masque+'.','ok');
-    lancerMinuterieCode();
-  }catch(e){alerte(e.message)}
+  const v=document.getElementById('code');if(v)v.disabled=true;
+  const b=document.getElementById('bValider');if(b)b.disabled=true;
+  alerte('Votre code a expiré (validité de 10 minutes). Cliquez sur « Recevoir mon code » pour en recevoir un nouveau.','warn');
 }
 async function demanderCodeUi(){
   const b=document.getElementById('bCode');b.disabled=true;
-  try{const r=await rpc('demanderCode',JETON);document.getElementById('zoneCode').style.display='block';
-    alerte('Code envoyé à '+r.masque+'.','ok');lancerMinuterieCode()}
+  try{
+    const r=await rpc('demanderCode',JETON);
+    document.getElementById('zoneCode').style.display='block';
+    const v=document.getElementById('code');if(v)v.disabled=false;
+    const bv=document.getElementById('bValider');if(bv)bv.disabled=false;
+    const min=Math.max(1,Math.ceil(r.restant/60));
+    alerte(r.renvoi?'Même code renvoyé à '+r.masque+'. Il reste valable '+min+' minute(s).':'Code envoyé à '+r.masque+'. Il est valable 10 minutes.','ok');
+    lancerMinuterieCode(r.restant);
+  }
   catch(e){alerte(e.message)}finally{b.disabled=false}
 }
 async function validerCodeUi(bouton){
@@ -933,16 +940,26 @@ function rendreForfaits(f,tab){
   S.ff=f;
   const tabOk=(f.role==='admin'||f.role==='superviseur')&&tab?tab:null;
   ecran(`${selComFor('for')}<h1>Forfaits</h1>
-    ${f.ouvert?'':'<div class="msg warn">La saisie des forfaits est fermée. Vous pouvez consulter votre réponse.</div>'}
+    ${f.mois?`<div class="msg ${f.confirme?'ok':'warn'}"><b>Forfait de ${h(f.mois)}</b> : ${f.confirme?'confirmé':'à confirmer'}${!f.confirme&&f.ref?' (valeurs du mois précédent à confirmer ou modifier)':''}. ${f.ouvert?'Saisie ouverte'+(f.finTxt?' jusqu\'au '+h(f.finTxt):'')+'.':'Saisie fermée : contactez l\'administrateur pour un changement.'}</div>`:''}
     <div class="card">${formForfait(f)}</div>
     ${tabOk&&f.role==='admin'?adminForfait(tabOk):''}
+    ${tabOk&&f.role==='admin'&&tabOk.matrice?matriceForfaits(tabOk.matrice):''}
     ${tabOk&&f.role==='admin'?listePersonnes(tabOk):''}
     ${tabOk&&f.role==='superviseur'?tableForfaits(tabOk,false):''}`,'for');
   if(document.getElementById('fo-reseau'))majModeForfait();
 }
+/* Suivi annuel : une ligne par personne, une case par mois (administrateur) */
+function matriceForfaits(m){
+  const etiq=x=>x.slice(5)+'/'+x.slice(2,4);
+  const cell=c=>c.etat==='ok'?`<td style="background:var(--okbg);color:var(--ok)">${h(c.statut)}</td>`:c.etat==='non'?'<td style="background:#fce8e6;color:#b00020">Non</td>':'<td class="mu">·</td>';
+  return `<div class="card" style="overflow-x:auto"><b style="font-weight:500">Suivi des forfaits ${h(m.mois[0].slice(0,4))}</b>
+    <table style="margin-top:8px;font-size:12px"><tr><th>Personne</th>${m.mois.map(x=>`<th>${etiq(x)}</th>`).join('')}</tr>
+    ${m.lignes.map(l=>`<tr><td>${h(l.nom)}</td>${l.cases.map(cell).join('')}</tr>`).join('')}</table>
+    <div class="mu" style="margin-top:6px">Vert : confirmé · Rouge : non renseigné · · : mois à venir</div></div>`;
+}
 function changerCibleForfait(v){S.forCible=v;delete DERNIER.for;ecranForfaits()}
 function formForfait(f){
-  const m=f.mine||{};
+  const m=f.mine||f.ref||{};
   const statut=m.statut||f.prefill;
   const reseau=m.reseau||Object.keys(f.reseaux)[0];
   const dis=f.ouvert?'':'disabled';
@@ -1008,7 +1025,7 @@ function adminForfait(tab){
       <div class="st"><b>${fr(tot)}</b><span>Total CFA</span></div>
     </div>
     <div class="grid2">
-      <button class="btn ${tab.ouvert?'ko':'ok'}" onclick="basculerForfaits(${!tab.ouvert})">${tab.ouvert?'Fermer la saisie':'Ouvrir la saisie'}</button>
+      <button class="btn ${tab.ouvert?'ko':'ok'}" onclick="basculerForfaits(${!tab.ouvert})">${tab.ouvert?'Fermer la saisie':'Ouvrir la saisie pour 7 jours'}</button>
       <button class="btn" onclick="exporterForfaitsUi()">Exporter (Excel)</button>
     </div></div>`;
 }
