@@ -268,22 +268,40 @@ async function basculerSaisie(ouvert){
 async function ouvrirSaisieDelegues(){
   const zone=document.getElementById('saisieDel');
   if(zone&&zone.innerHTML.trim()){zone.innerHTML='';return}
+  if(zone)zone.innerHTML='<div class="mu" style="margin-top:8px">Chargement des délégués…</div>';
   await chargerSaisieDelegues();
 }
 async function chargerSaisieDelegues(){
   try{
     const r=await rpc('getSaisieDelegues',S.sess);
     const lignes=r.liste.map(x=>`<div class="ln"><span>${h(x.nom)} (${h(x.role)})${x.ferme?' · fermée':''}</span>
-      <button class="btn inl ${x.ferme?'ok':'ko'}" onclick="basculerSaisieDelegue('${h(x.cle)}',${x.ferme})">${x.ferme?'Ouvrir':'Fermer'}</button></div>`).join('');
+      <button class="btn inl ${x.ferme?'ok':'ko'}" onclick="basculerSaisieDelegue(this,'${h(x.cle)}',${x.ferme})">${x.ferme?'Ouvrir':'Fermer'}</button></div>`).join('');
     document.getElementById('saisieDel').innerHTML=`<div style="margin-top:8px">${lignes||'<div class="mu">Aucun délégué.</div>'}</div>`;
   }catch(e){alerte(e.message)}
 }
-async function basculerSaisieDelegue(cle,estFerme){
+/* Mise à jour immédiate de la ligne (sans recharger la liste), puis confirmation du serveur.
+   En cas d'échec, la ligne revient à son état précédent. */
+async function basculerSaisieDelegue(btn,cle,estFerme){
+  const ligne=btn.closest('.ln');
+  const span=ligne.querySelector('span');
+  const ancienTexte=span.textContent, ancienClasse=btn.className, ancienLabel=btn.textContent, ancienOnclick=btn.getAttribute('onclick');
+  const nouveauFerme=!estFerme;
+  const appliquer=(ferme,libelle)=>{
+    span.textContent=span.textContent.replace(/ · fermée$/,'')+(ferme?' · fermée':'');
+    btn.className='btn inl '+(ferme?'ok':'ko');
+    btn.textContent=libelle;
+    btn.setAttribute('onclick',`basculerSaisieDelegue(this,'${cle}',${ferme})`);
+  };
+  btn.disabled=true;
+  appliquer(nouveauFerme,'…');
   try{
-    await rpc('setSaisieDelegue',S.sess,cle,!estFerme);
-    await chargerSaisieDelegues();
-    alerte(estFerme?'Saisie ouverte pour '+cle+'.':'Saisie fermée pour '+cle+'.','ok');
-  }catch(e){alerte(e.message)}
+    await rpc('setSaisieDelegue',S.sess,cle,nouveauFerme);
+    appliquer(nouveauFerme,nouveauFerme?'Ouvrir':'Fermer');
+    alerte(nouveauFerme?'Saisie fermée pour '+cle+'.':'Saisie ouverte pour '+cle+'.','ok');
+  }catch(e){
+    span.textContent=ancienTexte;btn.className=ancienClasse;btn.textContent=ancienLabel;btn.setAttribute('onclick',ancienOnclick);
+    alerte(e.message);
+  }finally{btn.disabled=false}
 }
 
 /* Liste déroulante de la rubrique : Communications ou Forfaits */
@@ -515,25 +533,36 @@ function ecranAccueil(){
 }
 
 /* ============ Prescripteurs ============ */
+/* Mois affiché dans la liste : le mois en cours par défaut, donc la liste repart à zéro à chaque nouveau mois.
+   Les mois précédents restent consultables via le sélecteur. */
+function moisListe(){
+  if(S.moisListe===undefined||S.moisListe===null)S.moisListe=new Date().getMonth();
+  return S.moisListe;
+}
 function ecranPres(){
   S.vue='pres';
+  const m=moisListe();
   ecran(`<h1>Prescripteurs</h1>${selDelegue()}
     <button class="btn sec" onclick="ecranGestion()">Gérer les prescripteurs (ajout, modification, suppression)</button>
+    <label class="l">Mois</label><select onchange="S.moisListe=+this.value;majListe(document.getElementById('q').value)">${MOIS_LONG.map((x,i)=>`<option value="${i}" ${i===m?'selected':''}>${x}</option>`).join('')}</select>
     <input id="q" placeholder="Rechercher un prescripteur" oninput="majListe(this.value)" style="margin-top:8px">
     <div id="liste"></div>`,'pres');
   majListe('');
 }
+function visitesDuMois(p){
+  return nbDates(p.mois[moisListe()]||'').length;
+}
 function majListe(q){
   const t=(q||'').toLowerCase();
   const rows=filtrer(S.pres).filter(p=>!t||(p.nom+' '+p.zone+' '+p.spec).toLowerCase().indexOf(t)>=0);
-  const vis=rows.filter(p=>p.total>0),non=rows.filter(p=>p.total===0);
-  document.getElementById('liste').innerHTML=`<h2>Visités (${vis.length})</h2><div class="grille">${vis.map(itemPres).join('')}</div>
-    <h2>Non encore visités (${non.length})</h2><div class="grille">${non.map(itemPres).join('')}</div>`;
+  const vis=rows.filter(p=>visitesDuMois(p)>0),non=rows.filter(p=>visitesDuMois(p)===0);
+  document.getElementById('liste').innerHTML=`<h2>Visités en ${MOIS_LONG[moisListe()]} (${vis.length})</h2><div class="grille">${vis.map(itemPres).join('')}</div>
+    <h2>Non visités en ${MOIS_LONG[moisListe()]} (${non.length})</h2><div class="grille">${non.map(itemPres).join('')}</div>`;
 }
 function itemPres(p){
   return `<div class="it" onclick="ecranFiche('${h(p.id)}')"><b style="font-weight:500">${h(p.nom)}</b>
     <small>${h(p.zone)} · ${h(p.spec)} · classe ${h(p.classe)}</small>
-    <small>${p.total} visite(s)${p.anniv?' · anniv. '+h(p.anniv):''}</small></div>`;
+    <small>${visitesDuMois(p)} visite(s) en ${MOIS_LONG[moisListe()]}${p.anniv?' · anniv. '+h(p.anniv):''}</small></div>`;
 }
 function optClasse(v){return ['','A','B','C'].map(x=>`<option value="${x}" ${x===v?'selected':''}>${x||'Choisir'}</option>`).join('')}
 function optJour(v){let s='<option value="0">Jour</option>';for(let i=1;i<=31;i++)s+=`<option value="${i}" ${i===v?'selected':''}>${i}</option>`;return s}
