@@ -39,8 +39,8 @@ label.l{display:block;font-size:12px;color:var(--tx2);margin-top:4px}
 table{width:100%;border-collapse:collapse;font-size:13px}
 th,td{padding:5px 3px;text-align:center;border-bottom:.5px solid var(--bd)}
 th:first-child,td:first-child{text-align:left}
-.bar{position:fixed;bottom:0;left:0;right:0;background:var(--s1);border-top:.5px solid var(--bd);display:flex;padding:4px 0 calc(4px + env(safe-area-inset-bottom));z-index:5}
-.bar button{flex:1;background:none;border:0;color:var(--tx2);font-size:12px;padding:6px 2px;cursor:pointer}
+.bar{position:fixed;bottom:0;left:0;right:0;background:var(--s1);border-top:.5px solid var(--bd);display:flex;padding:4px 0 calc(22px + env(safe-area-inset-bottom,0px));z-index:5}
+.bar button{flex:1;background:none;border:0;color:var(--tx2);font-size:12px;padding:2px 2px 4px;cursor:pointer;line-height:1.25}
 .bar button.on{color:var(--acc);font-weight:500}
 .grille{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
 .grille .it{margin:0}
@@ -428,7 +428,7 @@ function statsDe(rows,mois){
   return st;
 }
 function graphe(pm){
-  const g=40,top=18,base=212,H=250,sl=58,bw=10,gap=2,W=g+12*sl+10;
+  const g=36,top=18,base=212,H=252,sl=72,bw=12,gap=3,W=g+12*sl+10;
   const max=Math.max(0,...pm.A,...pm.B,...pm.C);
   const haut=Math.max(5,Math.ceil(max/5)*5);
   const step=haut/5;
@@ -445,8 +445,8 @@ function graphe(pm){
     ['A','B','C'].forEach((k,j)=>{
       const v=pm[k][i],x=x0+j*(bw+gap),y=Y(v);
       if(v>0)s+=`<rect x="${x}" y="${y}" width="${bw}" height="${base-y}" rx="2" fill="${col[k]}"/>`;
-      s+=`<text x="${x+bw/2}" y="${y-5}" font-size="11" text-anchor="middle">${v}</text>`;
-      s+=`<text x="${x+bw/2}" y="${base+16}" font-size="11" font-weight="bold" text-anchor="middle" style="fill:${col[k]}">${k}</text>`;
+      if(v>0)s+=`<text x="${x+bw/2}" y="${y-5}" font-size="10" text-anchor="middle">${v}</text>`;
+      s+=`<text x="${x+bw/2}" y="${base+15}" font-size="10" font-weight="bold" text-anchor="middle" style="fill:${col[k]}">${k}</text>`;
     });
     s+=`<text x="${g+i*sl+sl/2}" y="${base+38}" font-size="12" text-anchor="middle">${MOIS[i]}</text>`;
   }
@@ -905,10 +905,15 @@ async function validerPublication(){
 
 async function ouvrirComm(idF){
   try{
+    occupe('Ouverture de la communication…');
     const d=await rpc('getContenuCommunication',S.sess,idF);
-    document.getElementById('comm-contenu').innerHTML=d.type==='table'?tableauComm(d):
+    /* L'écran peut avoir changé pendant le chargement : on le redessine si la zone n'existe plus */
+    let z=document.getElementById('comm-contenu');
+    if(!z){await ecranCommunications();z=document.getElementById('comm-contenu');}
+    if(!z)throw new Error('Affichage indisponible. Rouvrez la rubrique Communications.');
+    z.innerHTML=d.type==='table'?tableauComm(d):
       `<div class="card"><b style="font-weight:500">${h(d.nom)}</b><div style="white-space:pre-wrap;margin-top:8px">${h(d.texte)}</div></div>`;
-  }catch(e){alerte(e.message)}
+  }catch(e){alerte(e.message)}finally{libere()}
 }
 function tableauComm(d){
   const ie=d.entetes.findIndex(e=>/EQUIPE/i.test(e));
